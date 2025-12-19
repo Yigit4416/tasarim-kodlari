@@ -1,11 +1,14 @@
+import math
+from typing import Counter
 import itertools
 from Bio.Seq import Seq
 from Bio import Entrez, SeqIO
-from music21 import stream, note, instrument, tempo
+from music21 import stream, note, instrument, tempo, scale, pitch
 import logging
+from Bio.SeqUtils import ProtParam
 
 # --- CONFIGURATION ---
-DEFAULT_EMAIL = "y.ozdemir44@hotmail.com"
+DEFAULT_EMAIL = "buraya kendi mailini koy"
 DNA_FETCH_LENGTH = 600
 TEMPO_BPM = 100
 PIANO_STEP_DURATION = 1.0
@@ -21,6 +24,58 @@ NOTE_NAMES = ["C", "D", "E", "F", "G", "A", "B"]
 BASS_MAP = {"A": "A1", "T": "G1", "C": "C2", "G": "D2"}
 START_CODONS = ["ATG"]
 STOP_CODONS = ["TAG", "TAA", "TGA"]
+
+# --- NEW CONSTANTS (From new_todo.md) ---
+# Re Dorian: D, E, F, G, A, B, C
+DORIAN_SCALE = scale.DorianScale('D')
+
+# Rapor Bölüm 1.3.1: Fizikokimyasal özelliklere dayalı eşleştirme
+AA_MUSIC_MAP = {
+    # GRUP 1: HİDROFOBİK (İçerde saklananlar) -> KALIN OKTAV (3)
+    'F': {'base_note': 'D3', 'duration': 0.5},  # Phe
+    'L': {'base_note': 'E3', 'duration': 0.5},  # Leu
+    'I': {'base_note': 'F3', 'duration': 0.5},  # Ile
+    'V': {'base_note': 'G3', 'duration': 0.5},  # Val
+    
+    # GRUP 2: HİDROFİLİK (Dışarıda, suyu sevenler) -> TİZ OKTAV (5)
+    'K': {'base_note': 'E5', 'duration': 0.25}, # Lys (Hızlı/Enerjik)
+    'R': {'base_note': 'F5', 'duration': 0.25}, # Arg
+    'H': {'base_note': 'G5', 'duration': 0.5},  # His
+    'D': {'base_note': 'A5', 'duration': 1.0},  # Asp (Uzun)
+    'E': {'base_note': 'B5', 'duration': 1.0},  # Glu
+
+    # GRUP 3: POLAR / NÖTR (Dengeleyiciler) -> ORTA OKTAV (4)
+    'S': {'base_note': 'A3', 'duration': 0.5},  # Ser
+    'P': {'base_note': 'B3', 'duration': 0.25}, # Pro (Kıvrım yapar -> Kısa nota)
+    'T': {'base_note': 'C4', 'duration': 0.5},  # Thr
+    'A': {'base_note': 'D4', 'duration': 0.5},  # Ala
+    'G': {'base_note': 'E4', 'duration': 0.25}, # Gly
+    
+    # ÖZEL: START (Metiyonin)
+    'M': {'base_note': 'D4', 'duration': 2.0},  # Vurgulu, uzun
+    
+    # BİLİNMEYENLER İÇİN DEFAULT
+    'X': {'base_note': 'D4', 'duration': 0.5} 
+}
+
+CODON_TABLE = {
+    'TTT': 'F', 'TTC': 'F', 'TTA': 'L', 'TTG': 'L',
+    'CTT': 'L', 'CTC': 'L', 'CTA': 'L', 'CTG': 'L',
+    'ATT': 'I', 'ATC': 'I', 'ATA': 'I', 'ATG': 'M',
+    'GTT': 'V', 'GTC': 'V', 'GTA': 'V', 'GTG': 'V',
+    'TCT': 'S', 'TCC': 'S', 'TCA': 'S', 'TCG': 'S',
+    'CCU': 'P', 'CCC': 'P', 'CCA': 'P', 'CCG': 'P',
+    'ACT': 'T', 'ACC': 'T', 'ACA': 'T', 'ACG': 'T',
+    'GCT': 'A', 'GCC': 'A', 'GCA': 'A', 'GCG': 'A',
+    'TAT': 'Y', 'TAC': 'Y', 'TAA': '*', 'TAG': '*',
+    'CAT': 'H', 'CAC': 'H', 'CAA': 'Q', 'CAG': 'Q',
+    'AAT': 'N', 'AAC': 'N', 'AAA': 'K', 'AAG': 'K',
+    'GAT': 'D', 'GAC': 'D', 'GAA': 'E', 'GAG': 'E',
+    'TGT': 'C', 'TGC': 'C', 'TGA': '*', 'TGG': 'W',
+    'CGT': 'R', 'CGC': 'R', 'CGA': 'R', 'CGG': 'R',
+    'AGT': 'S', 'AGC': 'S', 'AGA': 'R', 'AGG': 'R',
+    'GGT': 'G', 'GGC': 'G', 'GGA': 'G', 'GGG': 'G'
+}
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -61,16 +116,10 @@ def import_dna(dna_term: str, email: str = DEFAULT_EMAIL) -> str:
         return "ATGCGTACGTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGC"  # Example fallback DNA
 
 
-def nota_eslestirici():
-    """Nota haritasını oluşturur"""
-    bases = ["A", "C", "G", "T"]
-    combinations = ["".join(p) for p in itertools.product(bases, repeat=4)]
 
-    dna_codon_map = {}
-    for i, seq in enumerate(combinations):
-        note_val = NOTE_NAMES[i % len(NOTE_NAMES)] + str(OCTAVES[i % len(OCTAVES)])
-        dna_codon_map[seq] = note_val
-    return dna_codon_map
+
+
+# --- LAYERED ARCHITECTURE FUNCTIONS (2.1.1 - 2.1.6) ---
 
 
 def create_parts() -> tuple[stream.Part, stream.Part, stream.Part, stream.Part]:
@@ -98,102 +147,146 @@ def create_parts() -> tuple[stream.Part, stream.Part, stream.Part, stream.Part]:
 
     return piano_part, bass_part, alert_part, arpeggio_part
 
-
-def add_piano_note(piano_part: stream.Part, mapping: dict[str, str], chunk: str, offset: float, step_duration: float) -> None:
+def layer_basic_mapping(codon: str) -> note.GeneralNote:
     """
-    Add a piano note to the piano part.
-
-    Args:
-        piano_part (stream.Part): The piano part to add the note to.
-        mapping (dict[str, str]): The mapping of DNA chunks to notes.
-        chunk (str): The DNA chunk to process.
-        offset (float): The offset to insert the note at.
-        step_duration (float): The duration of the note.
+    2.1.1 Temel Katman: Amino Asit haritasına göre temel notayı belirler.
+    Referans: new_todo.md - ADIM 1: Kural Seti
     """
-    n_val = mapping.get(chunk, "C4")
-    p_note = note.Note(n_val)
-    p_note.quarterLength = step_duration
-    p_note.volume.velocity = PIANO_VELOCITY
-    piano_part.insert(offset, p_note)
+    aa = CODON_TABLE.get(codon, 'X')
+    
+    # Stop kodonları için temel dönüşümde Rest (Es) döndürülür
+    # Ancak asıl işlem Structural katmanda netleşir.
+    if aa == '*':
+        r = note.Rest()
+        r.duration.quarterLength = 1.0
+        return r
+        
+    props = AA_MUSIC_MAP.get(aa, AA_MUSIC_MAP['X'])
+    n = note.Note(props['base_note'])
+    n.duration.quarterLength = props['duration']
+    
+    # Analiz için etiketle (Eğitim verisi için önemli)
+    n.addLyric(f"{codon}-{aa}")
+    return n
 
-
-def add_bass_note(bass_part: stream.Part, chunk: str, offset: float, step_duration: float) -> None:
+def layer_structural_events(codon: str, note_obj: note.GeneralNote) -> note.GeneralNote:
     """
-    Add a bass note to the bass part.
-
-    Args:
-        bass_part (stream.Part): The bass part to add the note to.
-        chunk (str): The DNA chunk to process.
-        offset (float): The offset to insert the note at.
-        step_duration (float): The duration of the note.
+    2.1.2 Yapısal Katman: Start/Stop olayları ve özel vurgular.
+    Referans: new_todo.md - Yapısal Kural
     """
-    b_root = BASS_MAP.get(chunk[0], "C2")
-    b_note = note.Note(b_root)
-    b_note.quarterLength = step_duration
-    b_note.volume.velocity = BASS_VELOCITY
-    bass_part.insert(offset, b_note)
+    # START KODONU (ATG): Güçlü Vurgu
+    if codon in START_CODONS:
+        # Mevcut notayı modifiye et
+        if not note_obj.isRest:
+            note_obj.volume.velocity = 120 # Crash etkisi
+            note_obj.addLyric("START_THEME")
+            note_obj.style.color = 'red'
+            # Start süresi new_todo.md'de M=2.0 olarak belirtilmişti, map'ten gelir.
+            
+    # STOP KODONU: Kadans (Zaten Basic layer Rest döndürdü ama burada teyit edilir)
+    elif codon in STOP_CODONS:
+        if not note_obj.isRest:
+            return note.Rest(quarterLength=1.0) # Güvenlik ağı
+        note_obj.addLyric("STOP_CADENCE")
+        
+    return note_obj
 
-
-def add_alert_note(alert_part: stream.Part, triplet: str, offset: float, alert_duration: float) -> str | None:
+def layer_scientific_properties(codon: str, note_obj: note.GeneralNote) -> None:
     """
-    Add an alert note to the alert part if the triplet is a start/stop codon.
-
-    Args:
-        alert_part (stream.Part): The alert part to add the note to.
-        triplet (str): The DNA triplet to process.
-        offset (float): The offset to insert the note at.
-        alert_duration (float): The duration of the alert note.
-
-    Returns:
-        str | None: The type of signal ("START" or "STOP") or None if no signal.
+    2.1.3 Bilimsel Katman: Fizikokimyasal özelliklerin ince ayarı.
+    Burada Velocity (Tuşe) GC oranına göre dinamikleştirilir.
+    Referans: new_todo.md - Dinamik Kuralı
     """
-    if triplet in START_CODONS:
-        alert_note = note.Note("C6")
-        alert_note.quarterLength = alert_duration
-        alert_note.volume.velocity = ALERT_START_VELOCITY
-        alert_part.insert(offset, alert_note)
-        return "START"
-    elif triplet in STOP_CODONS:
-        alert_note = note.Note("C3")
-        alert_note.quarterLength = alert_duration
-        alert_note.volume.velocity = ALERT_STOP_VELOCITY
-        alert_part.insert(offset, alert_note)
-        return "STOP"
-    return None
+    if note_obj.isRest:
+        return
 
+    # Eğer Start kodonu ise (Velocity 120), dokunma.
+    if note_obj.volume.velocity is not None and note_obj.volume.velocity >= 120:
+        return
 
-def process_arpeggios(dna_seq: str, arpeggio_part: stream.Part, mapping: dict[str, str], step_duration: float) -> None:
+    # GC Oranı Hesabı
+    gc_count = codon.count('G') + codon.count('C')
+    # Dinamik Harita: 0->60 (mp), 1->75 (mf), 2->90 (f), 3->105 (ff)
+    velocity = 60 + (gc_count * 15)
+    
+    note_obj.volume.velocity = velocity
+
+def layer_aesthetic_polish(note_obj: note.GeneralNote) -> None:
     """
-    Process the DNA sequence and add arpeggio notes for repeating patterns.
+    2.1.6 Estetik Katman: 'Dinlenebilirlik' iyileştirmeleri.
+    Şu anlık placeholder, gelecekte 'swing' veya 'humanize' eklenebilir.
+    """
+    pass
 
-    Args:
-        dna_seq (str): The DNA sequence.
-        arpeggio_part (stream.Part): The arpeggio part.
-        mapping (dict[str, str]): DNA to Note mapping.
-        step_duration (float): Step duration (for offset calculation).
+
+
+def process_bass_line(dna_seq: str, bass_part: stream.Part, step_duration: float) -> None:
+    """
+    Bas hattını oluşturur. Re Dorian gamına sadık kalır.
+    """
+    current_offset = 0.0
+    for i in range(0, len(dna_seq) - 2, 3):
+        chunk = dna_seq[i : i+3]
+        
+        # Temel notayı al (layer_basic)
+        root_note_obj = layer_basic_mapping(chunk)
+        
+        if root_note_obj.isRest:
+            bass_part.insert(current_offset, note.Rest(quarterLength=step_duration))
+        else:
+            # Bas oktavına taşı (Genellikle C2-C3 arası)
+            # Basic map C3-C5 arası veriyor. -1 veya -2 oktav.
+            # Basitçe: Pitch ismini al, oktavı zorla 2 yap.
+            p = root_note_obj.pitch
+            p.octave = 2 
+            
+            b_note = note.Note(p)
+            b_note.quarterLength = step_duration
+            b_note.volume.velocity = BASS_VELOCITY
+            bass_part.insert(current_offset, b_note)
+            
+        current_offset += step_duration
+
+def process_arpeggios(dna_seq: str, arpeggio_part: stream.Part, step_duration: float) -> None:
+    """
+    Tekrarlayan diziler (Repeats) için Arpej üretir.
+    Re Dorian gamı içinde kalarak 3'lü akor (Triad) kurar.
     """
     current_offset = 0.0
     recent_chunks = []
-    HISTORY_LEN = 4  # Look back N chunks
+    HISTORY_LEN = 4
 
-    for i in range(0, len(dna_seq) - 3, 4):
-        chunk = str(dna_seq[i : i + 4])
+    for i in range(0, len(dna_seq) - 2, 3):
+        chunk = str(dna_seq[i : i + 3])
         
-        # Check for repeats
+        # Repeats Check
         if chunk in recent_chunks:
-            # Add Arpeggio Pattern
-            base_note_name = mapping.get(chunk, "C4")
-            n = note.Note(base_note_name)
-            # Major triad arpeggio (Root, 3rd, 5th)
-            pitches = [n.pitch.nameWithOctave, n.pitch.transpose(4).nameWithOctave, n.pitch.transpose(7).nameWithOctave]
+            # Temel notayı bul
+            root_obj = layer_basic_mapping(chunk)
             
-            local_offset = 0.0
-            for p_name in pitches:
-                arp_note = note.Note(p_name)
-                arp_note.quarterLength = ARPEGGIO_DURATION
-                arp_note.volume.velocity = ARPEGGIO_VELOCITY
-                arpeggio_part.insert(current_offset + local_offset, arp_note)
-                local_offset += ARPEGGIO_DURATION
+            if not root_obj.isRest:
+                # 1. Kök Ses (Root)
+                p1 = root_obj.pitch
+                
+                # 2. Gam içinde 3. derece ve 5. dereceyi bul
+                # music21 scale.next() kullanarak
+                try:
+                    p2 = DORIAN_SCALE.next(p1, direction='ascending', stepSize=2) # 3rd
+                    p3 = DORIAN_SCALE.next(p2, direction='ascending', stepSize=2) # 5th
+                except:
+                    # Fallback if scale logic fails (should not happen in D-Dorian range)
+                    p2 = p1.transpose(3) # Minor 3rd approx
+                    p3 = p1.transpose(7) # Perfect 5th
+                
+                arpeggio_pitches = [p1, p2, p3]
+                
+                local_offset = 0.0
+                for p in arpeggio_pitches:
+                    an = note.Note(p)
+                    an.quarterLength = ARPEGGIO_DURATION
+                    an.volume.velocity = ARPEGGIO_VELOCITY
+                    arpeggio_part.insert(current_offset + local_offset, an)
+                    local_offset += ARPEGGIO_DURATION
         
         # Update history
         recent_chunks.append(chunk)
@@ -202,52 +295,61 @@ def process_arpeggios(dna_seq: str, arpeggio_part: stream.Part, mapping: dict[st
             
         current_offset += step_duration
 
+def calculate_entropy(dna_seq: str) -> float:
+    """
+    Calculate the Shannon entropy of a DNA sequence.
+
+    **Args**:
+        dna_seq (str): The DNA sequence to calculate entropy for.
+
+    **Returns**:
+        float: The Shannon entropy of the DNA sequence.
+    """
+    if not dna_seq:
+        return 0.0
+    counts = Counter(dna_seq)
+    entropy = 0.0
+    for count in counts.values():
+        p = count / len(dna_seq)
+        entropy -= p * math.log2(p)
+    return entropy
 
 def process_dna_sequence(
     dna_seq: str,
     piano_part: stream.Part,
-    bass_part: stream.Part,
-    alert_part: stream.Part,
-    mapping: dict[str, str],
-    step_duration: float,
-    alert_duration: float,
 ) -> None:
     """
-    Process the DNA sequence and add notes to the parts.
-
-    Args:
-        dna_seq (str): The DNA sequence to process.
-        piano_part (stream.Part): The piano part to add notes to.
-        bass_part (stream.Part): The bass part to add notes to.
-        alert_part (stream.Part): The alert part to add notes to.
-        mapping (dict[str, str]): The mapping of DNA chunks to notes.
-        step_duration (float): The duration of each step.
-        alert_duration (float): The duration of alert notes.
+    YENİ PİPELİNE: Katmanlı Mimariyi Çalıştırır.
     """
     current_offset = 0.0
-    recent_chunks = []
-    HISTORY_LEN = 4
 
-    for i in range(0, len(dna_seq) - 3, 4):
-        chunk = str(dna_seq[i : i + 4])
-        triplet = chunk[:3]
-
-        # Check for repeats (Arpeggio Condition)
-        if chunk in recent_chunks:
-            # Arpeggio aktifken piyano (blok akor) ÇALINMAZ.
-            pass
-        else:
-            add_piano_note(piano_part, mapping, chunk, current_offset, step_duration)
-
-        add_bass_note(bass_part, chunk, current_offset, step_duration)
-        add_alert_note(alert_part, triplet, current_offset, alert_duration)
-
-        # Update history to match process_arpeggios logic
-        recent_chunks.append(chunk)
-        if len(recent_chunks) > HISTORY_LEN:
-            recent_chunks.pop(0)
-
-        current_offset += step_duration
+    for i in range(0, len(dna_seq) - 2, 3):
+        codon = str(dna_seq[i : i + 3])
+        
+        # --- PIPELINE START ---
+        
+        # 1. TEMEL KATMAN (Basic Mapping)
+        note_obj = layer_basic_mapping(codon)
+        
+        # 2. YAPISAL KATMAN (Structural Events)
+        note_obj = layer_structural_events(codon, note_obj)
+        
+        # 3. BİLİMSEL KATMAN (Scientific Properties)
+        # Rest değilse ve özel bir durum (Start gibi) yoksa uygula
+        layer_scientific_properties(codon, note_obj)
+        
+        # 4. ESTETİK KATMAN (Aesthetic Polish)
+        layer_aesthetic_polish(note_obj)
+        
+        # --- PIPELINE END ---
+        
+        # Partisyona Ekle
+        piano_part.insert(current_offset, note_obj)
+        
+        # Zamanı İlerlet
+        # Not: Stop kodonlarında rest süresi 1.0 olarak ayarlanmıştı.
+        # Normal notalar AA map'ten gelen süreye sahip.
+        current_offset += note_obj.duration.quarterLength
 
 
 def dna_to_midi_drone(dna_seq: str, filename: str = "dna_continuous_flow.midi") -> None:
@@ -266,14 +368,18 @@ def dna_to_midi_drone(dna_seq: str, filename: str = "dna_continuous_flow.midi") 
     score.insert(0, tempo.MetronomeMark(number=TEMPO_BPM))
 
     piano_part, bass_part, alert_part, arpeggio_part = create_parts()
-    mapping = nota_eslestirici()
+    process_dna_sequence(dna_seq, piano_part)
+    process_bass_line(dna_seq, bass_part, PIANO_STEP_DURATION)
+    process_arpeggios(dna_seq, arpeggio_part, PIANO_STEP_DURATION)
+    
+    # Alert part artık kullanılmıyor (Melody içine gömüldü), ama boş kalmaması için silebiliriz
+    # veya özel efektler için tutabiliriz. Şimdilik boş ekleyelim.
 
-    process_dna_sequence(dna_seq, piano_part, bass_part, alert_part, mapping, step_duration=PIANO_STEP_DURATION, alert_duration=ALERT_DURATION)
-    process_arpeggios(dna_seq, arpeggio_part, mapping, step_duration=PIANO_STEP_DURATION)
+    print(f"Entropi: {calculate_entropy(dna_seq)}")
 
     score.insert(0, piano_part)
     score.insert(0, bass_part)
-    score.insert(0, alert_part)
+    # score.insert(0, alert_part) # Devre dışı
     score.insert(0, arpeggio_part)
 
     try:
@@ -285,7 +391,7 @@ def dna_to_midi_drone(dna_seq: str, filename: str = "dna_continuous_flow.midi") 
 
 if __name__ == "__main__":
 
-    dna_seq = import_dna("SARS CoV")
+    dna_seq = import_dna("U49845")
 
     dna_to_midi_drone(dna_seq)
 
