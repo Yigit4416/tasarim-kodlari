@@ -28,10 +28,17 @@ Sistem, bir DNA kodonunu (3'lü baz dizisi, örn. `ATG`) alıp onu nihai bir mü
     *   GC bağı 3 hidrojen bağı içerir (daha güçlüdür) -> Daha sert tuşe.
     *   AT bağı 2 hidrojen bağı içerir (daha zayıftır) -> Daha yumuşak tuşe.
 *   **Sonuç:** Müzikteki dinamizm (Soft/Loud) tamamen moleküler bağ enerjisine dayanır. Yapay bir rastgelelik yoktur.
+*   **Enstrümantasyon (Polariteye Dayalı):**
+    *   **Hidrofobik (Cello):** Çekirdek yapıyı temsil eder.
+    *   **Hidrofilik (Flute):** Dış yüzeyi, aktif yapıyı temsil eder.
+    *   **Nötr (Viola):** Bağlayıcı köprüleri temsil eder.
 
 ### 2.4. Estetik Katman (Aesthetic Layer - 2.1.6)
 *   **Görevi:** Müziği insan kulağına hoş gelecek şekilde cilalamak.
-*   **Uygulama:** İleride eklenecek "Humanization" (insanlaştırma) algoritmaları için altyapı sunar.
+*   **Görevi:** Müziği insan kulağına hoş gelecek şekilde cilalamak.
+*   **Uygulama (Humanization):**
+    *   **Velocity:** Bilgisayarın "robotik" vuruşlarını kırmak için ±5 rastgele sapma eklenir.
+    *   **Artikülasyon:** Hızlı notalar (Duration < 0.5) *Staccato* (kesik), uzun notalar *Tenuto* (yayık) çalınır.
 
 ## 3. Yan Enstrümanlar ve Armoni
 
@@ -49,4 +56,5 @@ Sadece melodi yetmez; bir atmosfer gerekir. Bunun için iki yan sistem geliştir
 Simetri. Dorian modu, müzik teorisinde " simetrik" kabul edilen (Aralıkları: Tam-Yarım-Tam-Tam-Tam-Yarım-Tam) ve hem hüzünlü (Minör hissi) hem de umutlu (Major 6. derece) tınlayabilen bir gamdır. Bilimsel verinin nötr ama derin yapısını yansıtmak için en uygun mod olarak seçilmiştir.
 
 ---
-*Bu rapor, kodun 16.12.2025 tarihindeki "v2 - Layered Architecture" sürümünü açıklar.*
+---
+*Bu rapor, kodun 19.12.2025 tarihindeki "v3 - Polarity & Aesthetics" sürümünü açıklar.*

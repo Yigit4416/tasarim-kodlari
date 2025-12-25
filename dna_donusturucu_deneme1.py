@@ -3,9 +3,10 @@ from typing import Counter
 import itertools
 from Bio.Seq import Seq
 from Bio import Entrez, SeqIO
-from music21 import stream, note, instrument, tempo, scale, pitch
+from music21 import stream, note, instrument, tempo, scale, pitch, articulations
 import logging
 from Bio.SeqUtils import ProtParam
+import random
 
 # --- CONFIGURATION ---
 DEFAULT_EMAIL = "buraya kendi mailini koy"
@@ -32,30 +33,33 @@ DORIAN_SCALE = scale.DorianScale('D')
 # Rapor Bölüm 1.3.1: Fizikokimyasal özelliklere dayalı eşleştirme
 AA_MUSIC_MAP = {
     # GRUP 1: HİDROFOBİK (İçerde saklananlar) -> KALIN OKTAV (3)
-    'F': {'base_note': 'D3', 'duration': 0.5},  # Phe
-    'L': {'base_note': 'E3', 'duration': 0.5},  # Leu
-    'I': {'base_note': 'F3', 'duration': 0.5},  # Ile
-    'V': {'base_note': 'G3', 'duration': 0.5},  # Val
+    'F': {'base_note': 'D3', 'duration': 0.5, 'group': 'hydrophobic'},  # Phe
+    'L': {'base_note': 'E3', 'duration': 0.5, 'group': 'hydrophobic'},  # Leu
+    'I': {'base_note': 'F3', 'duration': 0.5, 'group': 'hydrophobic'},  # Ile
+    'V': {'base_note': 'G3', 'duration': 0.5, 'group': 'hydrophobic'},  # Val
+    'W': {'base_note': 'A2', 'duration': 1.0, 'group': 'hydrophobic'},  # Trp (Büyük, Nadir)
+    'Y': {'base_note': 'B2', 'duration': 0.75,'group': 'hydrophobic'},  # Tyr
+    'M': {'base_note': 'D4', 'duration': 2.0, 'group': 'hydrophobic'},  # Met (Start - Özel)
     
     # GRUP 2: HİDROFİLİK (Dışarıda, suyu sevenler) -> TİZ OKTAV (5)
-    'K': {'base_note': 'E5', 'duration': 0.25}, # Lys (Hızlı/Enerjik)
-    'R': {'base_note': 'F5', 'duration': 0.25}, # Arg
-    'H': {'base_note': 'G5', 'duration': 0.5},  # His
-    'D': {'base_note': 'A5', 'duration': 1.0},  # Asp (Uzun)
-    'E': {'base_note': 'B5', 'duration': 1.0},  # Glu
-
+    'K': {'base_note': 'E5', 'duration': 0.25, 'group': 'hydrophilic'}, # Lys (Hızlı/Enerjik)
+    'R': {'base_note': 'F5', 'duration': 0.25, 'group': 'hydrophilic'}, # Arg
+    'H': {'base_note': 'G5', 'duration': 0.5, 'group': 'hydrophilic'},  # His
+    'D': {'base_note': 'A5', 'duration': 1.0, 'group': 'hydrophilic'},  # Asp (Uzun)
+    'E': {'base_note': 'B5', 'duration': 1.0, 'group': 'hydrophilic'},  # Glu
+ 
     # GRUP 3: POLAR / NÖTR (Dengeleyiciler) -> ORTA OKTAV (4)
-    'S': {'base_note': 'A3', 'duration': 0.5},  # Ser
-    'P': {'base_note': 'B3', 'duration': 0.25}, # Pro (Kıvrım yapar -> Kısa nota)
-    'T': {'base_note': 'C4', 'duration': 0.5},  # Thr
-    'A': {'base_note': 'D4', 'duration': 0.5},  # Ala
-    'G': {'base_note': 'E4', 'duration': 0.25}, # Gly
-    
-    # ÖZEL: START (Metiyonin)
-    'M': {'base_note': 'D4', 'duration': 2.0},  # Vurgulu, uzun
+    'S': {'base_note': 'A3', 'duration': 0.5,  'group': 'neutral'},    # Ser
+    'P': {'base_note': 'B3', 'duration': 0.25, 'group': 'neutral'},    # Pro
+    'T': {'base_note': 'C4', 'duration': 0.5,  'group': 'neutral'},    # Thr
+    'A': {'base_note': 'D4', 'duration': 0.5,  'group': 'neutral'},    # Ala
+    'G': {'base_note': 'E4', 'duration': 0.25, 'group': 'neutral'},    # Gly
+    'N': {'base_note': 'F4', 'duration': 0.5,  'group': 'neutral'},    # Asn
+    'Q': {'base_note': 'G4', 'duration': 0.75, 'group': 'neutral'},    # Gln
+    'C': {'base_note': 'A4', 'duration': 0.5,  'group': 'neutral'},    # Cys
     
     # BİLİNMEYENLER İÇİN DEFAULT
-    'X': {'base_note': 'D4', 'duration': 0.5} 
+    'X': {'base_note': 'D4', 'duration': 0.5, 'group': 'neutral'} 
 }
 
 CODON_TABLE = {
@@ -122,30 +126,37 @@ def import_dna(dna_term: str, email: str = DEFAULT_EMAIL) -> str:
 # --- LAYERED ARCHITECTURE FUNCTIONS (2.1.1 - 2.1.6) ---
 
 
-def create_parts() -> tuple[stream.Part, stream.Part, stream.Part, stream.Part]:
+def create_parts() -> tuple[stream.Part, stream.Part, stream.Part, stream.Part, stream.Part]:
     """
-    Create and return the piano, bass, and alert parts.
+    Create and return the melodic parts (Hydrophobic, Hydrophilic, Neutral), bass, and arpeggio parts.
 
     Returns:
-        tuple[stream.Part, stream.Part, stream.Part, stream.Part]: The piano, bass, alert, and arpeggio parts.
+        tuple: (part_hydrophobic, part_hydrophilic, part_neutral, bass_part, arpeggio_part)
     """
-    piano_part = stream.Part()
-    piano_part.id = "Piano"
-    piano_part.insert(0, instrument.Piano())
+    # 1. Hydrophobic (Core/Basement) -> Cello
+    part_hydrophobic = stream.Part()
+    part_hydrophobic.id = "Hydrophobic_Core"
+    part_hydrophobic.insert(0, instrument.Violoncello())
+
+    # 2. Hydrophilic (Exterior/Active) -> Flute
+    part_hydrophilic = stream.Part()
+    part_hydrophilic.id = "Hydrophilic_Shell"
+    part_hydrophilic.insert(0, instrument.Flute())
+
+    # 3. Neutral (Bridge) -> Viola or Clarinet
+    part_neutral = stream.Part()
+    part_neutral.id = "Neutral_Bridge"
+    part_neutral.insert(0, instrument.Viola())
 
     bass_part = stream.Part()
     bass_part.id = "Bass"
     bass_part.insert(0, instrument.Contrabass())
 
-    alert_part = stream.Part()
-    alert_part.id = "Alert Pad"
-    alert_part.insert(0, instrument.StringInstrument())
-
     arpeggio_part = stream.Part()
     arpeggio_part.id = "Arpeggio"
     arpeggio_part.insert(0, instrument.Marimba())
 
-    return piano_part, bass_part, alert_part, arpeggio_part
+    return part_hydrophobic, part_hydrophilic, part_neutral, bass_part, arpeggio_part
 
 def layer_basic_mapping(codon: str) -> note.GeneralNote:
     """
@@ -214,9 +225,27 @@ def layer_scientific_properties(codon: str, note_obj: note.GeneralNote) -> None:
 def layer_aesthetic_polish(note_obj: note.GeneralNote) -> None:
     """
     2.1.6 Estetik Katman: 'Dinlenebilirlik' iyileştirmeleri.
-    Şu anlık placeholder, gelecekte 'swing' veya 'humanize' eklenebilir.
+    Humanization (zamanlama ve tuşe varyasyonu).
     """
-    pass
+    if note_obj.isRest:
+        return
+
+    # 1. Velocity Humanization (±5 random)
+    if note_obj.volume.velocity is not None:
+        noise = random.randint(-5, 5)
+        # 127 limitini ve 0 limitini koru
+        new_velocity = max(10, min(127, note_obj.volume.velocity + noise))
+        note_obj.volume.velocity = new_velocity
+
+    # 2. Timing/Duration Polish (Micro-adjustments)
+    # Burada notasyonel süreyi (quarterLength) değiştirmek yerine,
+    # performans süresini etkileyecek parametrelerle oynayabiliriz.
+    # Ancak Music21 MIDI export'ta 'offset' kaydırması yapmak complex olabilir.
+    # Şimdilik sadece 'articulation' ekleyelim.
+    if note_obj.duration.quarterLength < 0.5:
+        note_obj.articulations.append(articulations.Staccato())
+    elif note_obj.duration.quarterLength >= 1.0:
+        note_obj.articulations.append(articulations.Tenuto())
 
 
 
@@ -316,10 +345,12 @@ def calculate_entropy(dna_seq: str) -> float:
 
 def process_dna_sequence(
     dna_seq: str,
-    piano_part: stream.Part,
+    part_hydrophobic: stream.Part,
+    part_hydrophilic: stream.Part,
+    part_neutral: stream.Part
 ) -> None:
     """
-    YENİ PİPELİNE: Katmanlı Mimariyi Çalıştırır.
+    YENİ PİPELİNE: Katmanlı Mimariyi Çalıştırır ve uygun enstrümana dağıtır.
     """
     current_offset = 0.0
 
@@ -331,11 +362,15 @@ def process_dna_sequence(
         # 1. TEMEL KATMAN (Basic Mapping)
         note_obj = layer_basic_mapping(codon)
         
+        # Hangi gruba ait olduğunu bul
+        aa = CODON_TABLE.get(codon, 'X')
+        props = AA_MUSIC_MAP.get(aa, AA_MUSIC_MAP['X'])
+        group = props.get('group', 'neutral')
+
         # 2. YAPISAL KATMAN (Structural Events)
         note_obj = layer_structural_events(codon, note_obj)
         
         # 3. BİLİMSEL KATMAN (Scientific Properties)
-        # Rest değilse ve özel bir durum (Start gibi) yoksa uygula
         layer_scientific_properties(codon, note_obj)
         
         # 4. ESTETİK KATMAN (Aesthetic Polish)
@@ -343,12 +378,21 @@ def process_dna_sequence(
         
         # --- PIPELINE END ---
         
-        # Partisyona Ekle
-        piano_part.insert(current_offset, note_obj)
+        # Partisyona Ekleme (Routing)
+        # Hangi parta eklersek ekleyelim, offset aynı olmalı.
+        # Diğer partlar için bu zaman dilimi "boş" (Rest) kalmalı mı?
+        # Music21'de 'insert' absolute time ile çalışır.
+        # Eşzamanlılık sağlamak için sadece ilgili parta eklemek yeterlidir,
+        # diğerleri susar.
+        
+        if group == 'hydrophobic':
+            part_hydrophobic.insert(current_offset, note_obj)
+        elif group == 'hydrophilic':
+            part_hydrophilic.insert(current_offset, note_obj)
+        else:
+            part_neutral.insert(current_offset, note_obj)
         
         # Zamanı İlerlet
-        # Not: Stop kodonlarında rest süresi 1.0 olarak ayarlanmıştı.
-        # Normal notalar AA map'ten gelen süreye sahip.
         current_offset += note_obj.duration.quarterLength
 
 
@@ -367,19 +411,18 @@ def dna_to_midi_drone(dna_seq: str, filename: str = "dna_continuous_flow.midi") 
     # BPM için başka bir şey deneyebiliriz
     score.insert(0, tempo.MetronomeMark(number=TEMPO_BPM))
 
-    piano_part, bass_part, alert_part, arpeggio_part = create_parts()
-    process_dna_sequence(dna_seq, piano_part)
+    p_hydrophobic, p_hydrophilic, p_neutral, bass_part, arpeggio_part = create_parts()
+    
+    process_dna_sequence(dna_seq, p_hydrophobic, p_hydrophilic, p_neutral)
     process_bass_line(dna_seq, bass_part, PIANO_STEP_DURATION)
     process_arpeggios(dna_seq, arpeggio_part, PIANO_STEP_DURATION)
     
-    # Alert part artık kullanılmıyor (Melody içine gömüldü), ama boş kalmaması için silebiliriz
-    # veya özel efektler için tutabiliriz. Şimdilik boş ekleyelim.
-
     print(f"Entropi: {calculate_entropy(dna_seq)}")
 
-    score.insert(0, piano_part)
+    score.insert(0, p_hydrophobic)
+    score.insert(0, p_hydrophilic)
+    score.insert(0, p_neutral)
     score.insert(0, bass_part)
-    # score.insert(0, alert_part) # Devre dışı
     score.insert(0, arpeggio_part)
 
     try:
