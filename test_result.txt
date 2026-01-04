@@ -1,3 +1,0 @@
-Piano notes: 3
-Bass notes: 3
-SUCCESS: Correct number of notes for 3-base chunks.
