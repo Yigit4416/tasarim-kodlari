@@ -597,6 +597,6 @@ def dna_to_midi_drone(dna_seq: str, features: list, filename: str = "dna_continu
 
 if __name__ == "__main__":
 
-    dna_seq, features = import_dna("U49845")
+    dna_seq, features = import_dna("NM_201282.2")
 
     dna_to_midi_drone(dna_seq, features)
